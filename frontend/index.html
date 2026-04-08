@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EMS Dispatcher System — Group 24</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+    <style>
+        :root {
+            --bg-primary: #0a0e17; --bg-secondary: #111827; --bg-card: #1a2332;
+            --bg-card-hover: #1f2b3d; --border: #2a3548; --text-primary: #e8edf5;
+            --text-secondary: #8896ab; --text-muted: #5a6a80;
+            --accent-red: #ef4444; --accent-red-dim: rgba(239,68,68,0.15);
+            --accent-orange: #f97316; --accent-orange-dim: rgba(249,115,22,0.15);
+            --accent-yellow: #eab308; --accent-yellow-dim: rgba(234,179,8,0.15);
+            --accent-green: #22c55e; --accent-green-dim: rgba(34,197,94,0.15);
+            --accent-blue: #3b82f6; --accent-blue-dim: rgba(59,130,246,0.15);
+            --accent-cyan: #06b6d4; --accent-purple: #a855f7;
+            --radius: 8px; --font-mono: 'JetBrains Mono', monospace;
+            --font-body: 'Space Grotesk', sans-serif;
+        }
+        *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+        html, body { height: 100%; overflow: hidden; }
+        body { font-family: var(--font-body); background: var(--bg-primary); color: var(--text-primary); }
+
+        /* ── Layout: fixed header + tabs, remaining height for content ── */
+        #app { display: flex; flex-direction: column; height: 100vh; }
+        .header { flex-shrink: 0; background: var(--bg-secondary); border-bottom: 1px solid var(--border); padding: 0 24px; height: 56px; display: flex; align-items: center; justify-content: space-between; z-index: 100; }
+        .header-left { display: flex; align-items: center; gap: 16px; }
+        .logo { display: flex; align-items: center; gap: 10px; }
+        .logo-icon { width: 32px; height: 32px; background: var(--accent-red); border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 18px; animation: pulse-glow 2s ease-in-out infinite; }
+        @keyframes pulse-glow { 0%,100%{box-shadow:0 0 8px rgba(239,68,68,0.3)} 50%{box-shadow:0 0 20px rgba(239,68,68,0.6)} }
+        .logo-text { font-weight: 700; font-size: 16px; }
+        .logo-text span { color: var(--accent-red); }
+        .header-status { display: flex; align-items: center; gap: 20px; font-size: 13px; color: var(--text-secondary); font-family: var(--font-mono); }
+        .status-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+        .status-dot.green { background: var(--accent-green); box-shadow: 0 0 6px var(--accent-green); }
+        .status-dot.red { background: var(--accent-red); box-shadow: 0 0 6px var(--accent-red); }
+
+        .nav-tabs { flex-shrink: 0; display: flex; gap: 2px; background: var(--bg-secondary); padding: 0 24px; border-bottom: 1px solid var(--border); height: 42px; }
+        .nav-tab { padding: 12px 20px; font-size: 13px; font-weight: 500; color: var(--text-secondary); cursor: pointer; border-bottom: 2px solid transparent; transition: all 0.2s; user-select: none; }
+        .nav-tab:hover { color: var(--text-primary); }
+        .nav-tab.active { color: var(--accent-blue); border-bottom-color: var(--accent-blue); }
+
+        /* Tab content fills remaining space */
+        .tab-content { display: none; flex: 1; overflow: hidden; }
+        .tab-content.active { display: flex; }
+
+        /* Dispatch tab: 3-column layout */
+        .dispatch-layout { display: flex; width: 100%; height: 100%; }
+        .panel-left { width: 380px; min-width: 320px; border-right: 1px solid var(--border); background: var(--bg-secondary); overflow-y: auto; padding: 16px; }
+        .panel-right { width: 340px; min-width: 280px; border-left: 1px solid var(--border); background: var(--bg-secondary); overflow-y: auto; padding: 16px; }
+        .panel-center { flex: 1; position: relative; }
+
+        /* MAP: absolutely positioned inside panel-center */
+        #map { position: absolute; top: 0; left: 0; right: 0; bottom: 0; z-index: 1; background: #0d1117; }
+
+        /* Other tabs scroll */
+        .scroll-content { overflow-y: auto; width: 100%; }
+
+        /* Cards */
+        .card { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; margin-bottom: 10px; cursor: pointer; transition: all 0.15s; }
+        .card:hover { background: var(--bg-card-hover); border-color: var(--accent-blue); }
+        .card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+        .card-title { font-size: 13px; font-weight: 600; font-family: var(--font-mono); }
+        .card-body { font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
+
+        /* Badges */
+        .badge { font-size: 10px; font-weight: 600; padding: 3px 8px; border-radius: 4px; text-transform: uppercase; letter-spacing: 0.5px; font-family: var(--font-mono); }
+        .badge-critical { background: var(--accent-red-dim); color: var(--accent-red); }
+        .badge-serious { background: var(--accent-orange-dim); color: var(--accent-orange); }
+        .badge-moderate { background: var(--accent-yellow-dim); color: var(--accent-yellow); }
+        .badge-minor { background: var(--accent-green-dim); color: var(--accent-green); }
+        .badge-available { background: var(--accent-green-dim); color: var(--accent-green); }
+        .badge-dispatched { background: var(--accent-blue-dim); color: var(--accent-blue); }
+        .badge-pending { background: var(--accent-yellow-dim); color: var(--accent-yellow); }
+        .badge-resolved,.badge-completed { background: var(--accent-green-dim); color: var(--accent-green); }
+        .badge-on_scene { background: var(--accent-orange-dim); color: var(--accent-orange); }
+        .badge-transporting { background: rgba(6,182,212,0.15); color: var(--accent-cyan); }
+        .badge-at_hospital { background: rgba(168,85,247,0.15); color: var(--accent-purple); }
+
+        .section-title { font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
+        .section-count { background: var(--bg-card); padding: 2px 8px; border-radius: 10px; font-size: 11px; }
+        .stats-grid { display: grid; grid-template-columns: repeat(4,1fr); gap: 12px; padding: 16px; }
+        .stat-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; text-align: center; }
+        .stat-value { font-size: 28px; font-weight: 700; font-family: var(--font-mono); line-height: 1; margin-bottom: 4px; }
+        .stat-label { font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; }
+
+        .btn { padding: 8px 16px; border: none; border-radius: var(--radius); font-size: 13px; font-weight: 600; cursor: pointer; font-family: var(--font-body); transition: all 0.15s; display: inline-flex; align-items: center; gap: 6px; }
+        .btn-primary { background: var(--accent-blue); color: white; } .btn-primary:hover { background: #2563eb; }
+        .btn-danger { background: var(--accent-red); color: white; } .btn-danger:hover { background: #dc2626; }
+        .btn-ghost { background: transparent; color: var(--text-secondary); border: 1px solid var(--border); } .btn-ghost:hover { background: var(--bg-card); }
+        .btn-sm { padding: 5px 10px; font-size: 11px; }
+
+        .form-group { margin-bottom: 12px; }
+        .form-label { display: block; font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 5px; }
+        .form-input,.form-select,.form-textarea { width: 100%; padding: 8px 12px; background: var(--bg-primary); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text-primary); font-size: 13px; font-family: var(--font-body); outline: none; }
+        .form-input:focus,.form-select:focus,.form-textarea:focus { border-color: var(--accent-blue); }
+        .form-textarea { resize: vertical; min-height: 60px; }
+        .form-row { display: flex; gap: 8px; } .form-row > * { flex: 1; }
+
+        .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.7); display: none; align-items: center; justify-content: center; z-index: 2000; }
+        .modal-overlay.active { display: flex; }
+        .modal { background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 12px; padding: 24px; width: 480px; max-height: 80vh; overflow-y: auto; }
+        .modal-title { font-size: 16px; font-weight: 700; margin-bottom: 16px; }
+        .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+
+        .hospital-name { font-size: 13px; font-weight: 600; margin-bottom: 2px; }
+        .hospital-meta { font-size: 11px; color: var(--text-muted); font-family: var(--font-mono); }
+        .capacity-bar { width: 60px; height: 6px; background: var(--bg-primary); border-radius: 3px; overflow: hidden; margin-top: 4px; }
+        .capacity-fill { height: 100%; border-radius: 3px; transition: width 0.3s; }
+
+        .log-entry { font-size: 11px; font-family: var(--font-mono); padding: 6px 0; border-bottom: 1px solid rgba(42,53,72,0.5); color: var(--text-secondary); line-height: 1.4; }
+        .log-time { color: var(--text-muted); margin-right: 8px; }
+        .log-event { color: var(--accent-cyan); } .log-warning { color: var(--accent-orange); } .log-error { color: var(--accent-red); }
+
+        ::-webkit-scrollbar { width: 6px; } ::-webkit-scrollbar-track { background: transparent; } ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+        /* Leaflet dark theme overrides */
+        .leaflet-control-zoom a { background: var(--bg-card) !important; color: var(--text-primary) !important; border-color: var(--border) !important; }
+        .leaflet-control-attribution { background: rgba(10,14,23,0.8) !important; color: var(--text-muted) !important; font-size: 10px !important; }
+        .leaflet-control-attribution a { color: var(--accent-blue) !important; }
+        .leaflet-popup-content-wrapper { background: var(--bg-card); color: var(--text-primary); border-radius: var(--radius); border: 1px solid var(--border); }
+        .leaflet-popup-tip { background: var(--bg-card); }
+        .leaflet-popup-content { font-family: var(--font-body); font-size: 12px; margin: 10px 14px; }
+        .leaflet-popup-content b { color: var(--accent-cyan); }
+        .leaflet-popup-close-button { color: var(--text-muted) !important; }
+
+        @keyframes marker-pulse-ring { 0%{transform:scale(1);opacity:0.6} 100%{transform:scale(2.5);opacity:0} }
+        @media (max-width: 1200px) { .panel-right { display: none; } }
+        @media (max-width: 900px) { .panel-left { width: 280px; min-width: 280px; } }
+    </style>
+</head>
+<body>
+<div id="app">
+    <header class="header">
+        <div class="header-left"><div class="logo"><div class="logo-icon">🚑</div><div class="logo-text"><span>EMS</span> Dispatcher</div></div></div>
+        <div class="header-status">
+            <span><span class="status-dot green" id="api-status"></span>System Online</span>
+            <span id="clients-count" style="font-size:11px"></span>
+            <span id="clock"></span>
+        </div>
+    </header>
+
+    <div class="nav-tabs">
+        <div class="nav-tab active" data-tab="dispatch">Dispatch</div>
+        <div class="nav-tab" data-tab="hospitals">Hospitals</div>
+        <div class="nav-tab" data-tab="vehicles">Vehicles</div>
+        <div class="nav-tab" data-tab="logs">Activity Log</div>
+    </div>
+
+    <!-- DISPATCH -->
+    <div class="tab-content active" id="tab-dispatch">
+        <div class="dispatch-layout">
+            <div class="panel-left">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+                    <div class="section-title" style="margin-bottom:0">Active Incidents</div>
+                    <button class="btn btn-danger btn-sm" onclick="openNewIncidentModal()">+ New Incident</button>
+                </div>
+                <div id="incidents-list"></div>
+                <div class="section-title" style="margin-top:20px">Available Units <span class="section-count" id="available-count">0</span></div>
+                <div id="vehicles-sidebar"></div>
+            </div>
+            <div class="panel-center">
+                <div id="map"></div>
+            </div>
+            <div class="panel-right">
+                <div class="section-title">System Statistics</div>
+                <div id="stats-panel"></div>
+                <div class="section-title" style="margin-top:20px">Recent Activity</div>
+                <div id="activity-feed"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- HOSPITALS -->
+    <div class="tab-content" id="tab-hospitals">
+        <div class="scroll-content">
+            <div class="stats-grid" id="hospital-stats"></div>
+            <div style="padding:0 16px 16px"><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(350px,1fr));gap:12px" id="hospitals-grid"></div></div>
+        </div>
+    </div>
+
+    <!-- VEHICLES -->
+    <div class="tab-content" id="tab-vehicles">
+        <div class="scroll-content">
+            <div class="stats-grid" id="vehicle-stats"></div>
+            <div style="padding:0 16px 16px"><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(350px,1fr));gap:12px" id="vehicles-grid"></div></div>
+        </div>
+    </div>
+
+    <!-- LOGS -->
+    <div class="tab-content" id="tab-logs">
+        <div class="scroll-content" style="padding:16px;max-width:1000px;margin:0 auto">
+            <div class="section-title">Resolved Incidents</div>
+            <div id="resolved-list" style="margin-bottom:24px"></div>
+            <div class="section-title">System Event Log</div>
+            <div id="full-log"></div>
+        </div>
+    </div>
+</div>
+
+<!-- Modals (outside #app so z-index works) -->
+<div class="modal-overlay" id="incidentModal">
+    <div class="modal">
+        <div class="modal-title">🚨 New Emergency Incident</div>
+        <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px">Click the map to set location coordinates.</p>
+        <div class="form-group"><label class="form-label">Caller Name</label><input class="form-input" id="f-caller" placeholder="e.g. Jane Smith"></div>
+        <div class="form-row">
+            <div class="form-group"><label class="form-label">Phone</label><input class="form-input" id="f-phone" placeholder="416-555-0100"></div>
+            <div class="form-group"><label class="form-label">Severity</label><select class="form-select" id="f-severity"><option value="critical">Critical</option><option value="serious">Serious</option><option value="moderate" selected>Moderate</option><option value="minor">Minor</option></select></div>
+        </div>
+        <div class="form-group">
+            <label class="form-label">Location (address or click map)</label>
+            <div style="display:flex;gap:8px">
+                <input class="form-input" id="f-address" placeholder="e.g. 200 University Ave, Toronto" style="flex:1" onkeydown="if(event.key==='Enter'){event.preventDefault();geocodeAddress()}">
+                <button class="btn btn-primary btn-sm" onclick="geocodeAddress()" style="white-space:nowrap">Search</button>
+            </div>
+            <div id="geocode-status" style="font-size:11px;color:var(--text-muted);margin-top:4px">Type an address and press Search, or click on the map</div>
+        </div>
+        <input type="hidden" id="f-lat" value="43.6550">
+        <input type="hidden" id="f-lng" value="-79.3850">
+        <div class="form-group"><label class="form-label">Incident Type</label><select class="form-select" id="f-type"><option value="medical">Medical</option><option value="trauma">Trauma</option><option value="cardiac">Cardiac</option><option value="respiratory">Respiratory</option><option value="other">Other</option></select></div>
+        <div class="form-group"><label class="form-label">Description</label><textarea class="form-textarea" id="f-desc" placeholder="Brief description..."></textarea></div>
+        <div class="modal-actions"><button class="btn btn-ghost" onclick="closeModal('incidentModal')">Cancel</button><button class="btn btn-danger" onclick="createIncident()">Create & Dispatch</button></div>
+    </div>
+</div>
+<div class="modal-overlay" id="dispatchModal">
+    <div class="modal">
+        <div class="modal-title">📡 Dispatch Vehicle</div>
+        <p style="font-size:13px;color:var(--text-secondary);margin-bottom:16px" id="dispatch-info"></p>
+        <div class="form-group"><label class="form-label">Select Vehicle</label><select class="form-select" id="f-vehicle"><option value="">Auto-select nearest</option></select></div>
+        <div class="modal-actions"><button class="btn btn-ghost" onclick="closeModal('dispatchModal')">Cancel</button><button class="btn btn-primary" onclick="dispatchVehicle()">Dispatch Now</button></div>
+    </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+// ═══════════════════ CONFIG ═══════════════════
+const API_BASE = window.location.origin;
+const DISPATCH_API = `${API_BASE}/api/dispatch`;
+const INCIDENTS_API = `${API_BASE}/api/dispatch/incidents`;
+const VEHICLES_API = `${API_BASE}/api/dispatch/vehicles`;
+const HOSPITALS_API = `${API_BASE}/api/hospitals`;
+const STATS_API = `${API_BASE}/api/dispatch/stats`;
+const ASSIGNMENTS_API = `${API_BASE}/api/dispatch/assignments`;
+let incidents=[], vehicles=[], hospitals=[], stats={}, activityLog=[], selectedIncidentId=null;
+
+// ═══════════════════ MAP INIT ═══════════════════
+let map;
+function initMap() {
+    map = L.map('map', { center: [43.70, -79.39], zoom: 12, zoomControl: true });
+    // OpenStreetMap tiles via CartoDB dark theme (free, no API key)
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/">CARTO</a>',
+        subdomains: 'abcd', maxZoom: 19
+    }).addTo(map);
+
+    // Click to set incident coords when modal is open
+    map.on('click', function(e) {
+        if (document.getElementById('incidentModal').classList.contains('active')) {
+            document.getElementById('f-lat').value = e.latlng.lat.toFixed(4);
+            document.getElementById('f-lng').value = e.latlng.lng.toFixed(4);
+            reverseGeocode(e.latlng.lat, e.latlng.lng);
+        }
+    });
+}
+
+// Layer groups
+let vehicleLG, hospitalLG, incidentLG, routeLG;
+function initLayers() {
+    vehicleLG = L.layerGroup().addTo(map);
+    hospitalLG = L.layerGroup().addTo(map);
+    incidentLG = L.layerGroup().addTo(map);
+    routeLG = L.layerGroup().addTo(map);
+}
+
+// Custom SVG icons
+function circleIcon(color, r=8) {
+    const s = r*2+8;
+    return L.divIcon({
+        html: `<svg width="${s}" height="${s}" xmlns="http://www.w3.org/2000/svg"><circle cx="${s/2}" cy="${s/2}" r="${r+2}" fill="${color}" opacity="0.25"/><circle cx="${s/2}" cy="${s/2}" r="${r}" fill="${color}" stroke="white" stroke-width="2"/></svg>`,
+        iconSize: [s,s], iconAnchor: [s/2,s/2], className: ''
+    });
+}
+function hospitalIcon() {
+    return L.divIcon({
+        html: `<svg width="20" height="20" xmlns="http://www.w3.org/2000/svg"><rect x="1" y="1" width="18" height="18" rx="3" fill="#a855f7" stroke="white" stroke-width="1.5" opacity="0.85"/><text x="10" y="14" text-anchor="middle" fill="white" font-size="11" font-weight="bold">H</text></svg>`,
+        iconSize: [20,20], iconAnchor: [10,10], className: ''
+    });
+}
+function incidentIcon(color) {
+    return L.divIcon({
+        html: `<div style="width:28px;height:28px;position:relative">
+            <div style="position:absolute;inset:0;border-radius:50%;background:${color};opacity:0.3;animation:marker-pulse-ring 1.5s ease-out infinite"></div>
+            <div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:14px;height:14px;border-radius:50%;background:${color};border:2px solid white;display:flex;align-items:center;justify-content:center"><span style="color:white;font-weight:bold;font-size:10px">!</span></div>
+        </div>`,
+        iconSize: [28,28], iconAnchor: [14,14], className: ''
+    });
+}
+
+const VCOL = {available:'#22c55e',dispatched:'#3b82f6',on_scene:'#f97316',transporting:'#06b6d4',at_hospital:'#a855f7'};
+const SCOL = {critical:'#ef4444',serious:'#f97316',moderate:'#eab308',minor:'#22c55e'};
+
+function updateMap() {
+    if (!map) return;
+    vehicleLG.clearLayers(); hospitalLG.clearLayers(); incidentLG.clearLayers(); routeLG.clearLayers();
+
+    hospitals.forEach(h => {
+        const caps = Array.isArray(h.capabilities) ? h.capabilities.join(', ') : h.capabilities;
+        L.marker([h.latitude,h.longitude],{icon:hospitalIcon()})
+            .bindPopup(`<b>${h.name}</b><br>Level ${h.trauma_level} · ER: ${h.er_beds_available}/${h.er_beds_total}<br>ICU: ${h.icu_beds_available}/${h.icu_beds_total} · Handover: ${h.handover_time_minutes}m<br>${caps}`)
+            .addTo(hospitalLG);
+    });
+
+    incidents.filter(i=>i.status!=='resolved').forEach(i => {
+        L.marker([i.latitude,i.longitude],{icon:incidentIcon(SCOL[i.severity]||'#ef4444')})
+            .bindPopup(`<b>${i.id}</b><br>${i.severity.toUpperCase()} ${i.incident_type}<br>${i.description||''}<br>Status: ${i.status}`)
+            .addTo(incidentLG);
+    });
+
+    vehicles.forEach(v => {
+        const m = L.marker([v.latitude,v.longitude],{icon:circleIcon(VCOL[v.status]||'#22c55e',7)})
+            .bindPopup(`<b>${v.call_sign}</b><br>${v.vehicle_type} · ${v.status}<br>Crew: ${v.crew_size}`)
+            .bindTooltip(v.call_sign, {permanent:true, direction:'right', offset:[10,0],
+                className:'', opacity:1});
+        m.addTo(vehicleLG);
+    });
+
+    // Dispatch lines
+    incidents.filter(i=>i.assigned_vehicle && ['dispatched','on_scene'].includes(i.status)).forEach(i => {
+        const v = vehicles.find(x=>x.id===i.assigned_vehicle); if(!v) return;
+        L.polyline([[v.latitude,v.longitude],[i.latitude,i.longitude]], {color:'#3b82f6',weight:2.5,opacity:0.7,dashArray:'8,6'}).addTo(routeLG);
+    });
+    incidents.filter(i=>i.assigned_vehicle && i.status==='transporting').forEach(i => {
+        const v = vehicles.find(x=>x.id===i.assigned_vehicle); if(!v) return;
+        const h = hospitals.find(x=>x.id===i.assigned_hospital); if(!h) return;
+        L.polyline([[v.latitude,v.longitude],[h.latitude,h.longitude]], {color:'#06b6d4',weight:2.5,opacity:0.7,dashArray:'4,8'}).addTo(routeLG);
+    });
+}
+
+// ═══════════════════ CLOCK ═══════════════════
+function updateClock(){document.getElementById('clock').textContent=new Date().toLocaleTimeString('en-US',{hour12:false})}
+setInterval(updateClock,1000); updateClock();
+
+// ═══════════════════ TABS ═══════════════════
+document.querySelectorAll('.nav-tab').forEach(tab=>{
+    tab.addEventListener('click',()=>{
+        document.querySelectorAll('.nav-tab').forEach(t=>t.classList.remove('active'));
+        document.querySelectorAll('.tab-content').forEach(c=>c.classList.remove('active'));
+        tab.classList.add('active');
+        document.getElementById(`tab-${tab.dataset.tab}`).classList.add('active');
+        if(tab.dataset.tab==='dispatch' && map) setTimeout(()=>map.invalidateSize(),100);
+    });
+});
+
+// ═══════════════════ API ═══════════════════
+async function fetchData(){
+    try{
+        const [iR,vR,hR,sR]=await Promise.all([
+            fetch(INCIDENTS_API).then(r=>r.json()),fetch(VEHICLES_API).then(r=>r.json()),
+            fetch(`${HOSPITALS_API}/hospitals`).then(r=>r.json()),fetch(STATS_API).then(r=>r.json()),
+        ]);
+        const ni=iR.incidents||[];
+        if(incidents.length>0) ni.forEach(n=>{
+            const o=incidents.find(x=>x.id===n.id);
+            if(o&&o.status!==n.status){
+                const l={on_scene:'🏥 On scene',transporting:'🚑 Transporting',at_hospital:'🏨 At hospital',resolved:'✅ Resolved'};
+                addLog(`${n.id}: ${l[n.status]||n.status}`,n.status==='resolved'?'log-event':'log-warning');
+            }
+        });
+        incidents=ni; vehicles=vR.vehicles||[]; hospitals=hR.hospitals||[]; stats=sR;
+        document.getElementById('api-status').className='status-dot green';
+        // Fetch connected clients count
+        try {
+            const cr = await fetch(`${API_BASE}/api/comms/connections`);
+            if(cr.ok){ const cd = await cr.json(); document.getElementById('clients-count').textContent = `${cd.total||0} clients`; }
+        } catch(e){}
+    }catch(e){console.error(e);document.getElementById('api-status').className='status-dot red';}
+    render();
+}
+
+// ═══════════════════ RENDER ═══════════════════
+function render(){ renderIncidents(); renderVehiclesSidebar(); renderStats(); renderHospitals(); renderVehiclesTab(); renderActivityFeed(); renderResolved(); updateMap(); }
+
+function renderResolved(){
+    const el = document.getElementById('resolved-list'); if(!el) return;
+    const resolved = incidents.filter(i=>i.status==='resolved').slice(0,20);
+    if(resolved.length===0){ el.innerHTML='<div style="color:var(--text-muted);font-size:13px;padding:16px">No resolved incidents yet</div>'; return; }
+    el.innerHTML = resolved.map(i=>{
+        const created = i.created_at ? new Date(i.created_at+'Z') : null;
+        const resolvedAt = i.resolved_at ? new Date(i.resolved_at+'Z') : null;
+        const responseMin = (created && resolvedAt) ? Math.round((resolvedAt - created)/60000) : '?';
+        const hospName = i.assigned_hospital ? getHospName(i.assigned_hospital) : 'N/A';
+        const vehicleName = i.assigned_vehicle ? gcs(i.assigned_vehicle) : 'N/A';
+        return `<div class="card" style="opacity:0.8">
+            <div class="card-header"><span class="card-title">${i.id}</span>
+                <span style="font-family:var(--font-mono);font-size:11px;color:var(--accent-green)">✅ ${responseMin}min total</span>
+            </div>
+            <div class="card-body">
+                <div>${i.description||'Emergency call'} · ${i.incident_type.toUpperCase()} · ${i.severity.toUpperCase()}</div>
+                <div style="margin-top:4px;font-size:11px;color:var(--text-muted)">Vehicle: ${vehicleName} · Hospital: ${hospName}</div>
+            </div>
+        </div>`;
+    }).join('');
+}
+
+function renderIncidents(){
+    const el=document.getElementById('incidents-list'), active=incidents.filter(i=>i.status!=='resolved');
+    el.innerHTML=active.length===0?'<div style="text-align:center;color:var(--text-muted);padding:30px;font-size:13px">No active incidents</div>'
+    :active.map(i=>{
+        const elapsed = i.created_at ? Math.round((Date.now() - new Date(i.created_at+'Z').getTime())/60000) : 0;
+        const hospName = i.assigned_hospital ? getHospName(i.assigned_hospital) : '';
+        const elColor = elapsed > 8 ? 'var(--accent-red)' : elapsed > 5 ? 'var(--accent-orange)' : 'var(--accent-green)';
+        return `<div class="card" onclick="selectIncident('${i.id}')" style="${i.severity==='critical'?'border-left:3px solid var(--accent-red)':''}">
+        <div class="card-header"><span class="card-title">${i.id}</span>
+            <div style="display:flex;gap:6px;align-items:center">
+                <span style="font-family:var(--font-mono);font-size:11px;color:${elColor}">${elapsed}min</span>
+                <span class="badge badge-${i.severity}">${i.severity}</span>
+            </div>
+        </div>
+        <div class="card-body">
+            <div>${i.description||'Emergency call'}</div>
+            <div style="margin-top:4px;font-size:11px;color:var(--text-muted)">${i.incident_type.toUpperCase()} · ${i.status.replace('_',' ')}</div>
+            ${hospName?`<div style="margin-top:3px;font-size:11px;color:var(--accent-purple)">🏥 ${hospName}</div>`:''}
+            <div style="margin-top:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                <span class="badge badge-${i.status}">${i.status.replace('_',' ')}</span>
+                ${i.status==='pending'?`<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();openDispatchModal('${i.id}')">Dispatch</button>`:''}
+                ${i.assigned_vehicle?`<span style="font-size:11px;color:var(--accent-cyan)">→ ${gcs(i.assigned_vehicle)}</span>`:''}
+            </div>
+        </div></div>`;
+    }).join('');
+}
+
+function getHospName(hid){ const h=hospitals.find(x=>x.id===hid); return h?h.name:''; }
+
+function renderVehiclesSidebar(){
+    const el=document.getElementById('vehicles-sidebar'), a=vehicles.filter(v=>v.status==='available');
+    document.getElementById('available-count').textContent=a.length;
+    el.innerHTML=a.slice(0,8).map(v=>`<div class="card" onclick="map.setView([${v.latitude},${v.longitude}],15)"><div class="card-header"><span class="card-title">${v.call_sign}</span><span class="badge badge-available">${v.vehicle_type}</span></div><div class="card-body" style="font-family:var(--font-mono)">📍 ${v.latitude.toFixed(4)}, ${v.longitude.toFixed(4)}</div></div>`).join('')
+    +(a.length>8?`<div style="text-align:center;color:var(--text-muted);font-size:11px;padding:8px">+ ${a.length-8} more</div>`:'');
+}
+
+function renderStats(){
+    const erTotal = hospitals.reduce((a,h)=>a+h.er_beds_total,0);
+    const erAvail = hospitals.reduce((a,h)=>a+h.er_beds_available,0);
+    const erUsed = erTotal - erAvail;
+    const erPct = erTotal ? Math.round(erUsed/erTotal*100) : 0;
+    const erColor = erPct > 85 ? 'var(--accent-red)' : erPct > 65 ? 'var(--accent-orange)' : 'var(--accent-green)';
+    document.getElementById('stats-panel').innerHTML=`
+    <div class="stat-card"><div class="stat-value" style="color:var(--accent-red)">${stats.active_incidents||0}</div><div class="stat-label">Active</div></div>
+    <div class="stat-card" style="margin-top:8px"><div class="stat-value" style="color:var(--accent-green)">${stats.vehicles_available||0}<span style="font-size:14px;color:var(--text-muted)">/${stats.total_vehicles||0}</span></div><div class="stat-label">Units Free</div></div>
+    <div class="stat-card" style="margin-top:8px"><div class="stat-value" style="color:var(--accent-cyan)">${stats.average_eta_minutes||0}<span style="font-size:14px;color:var(--text-muted)">min</span></div><div class="stat-label">Avg ETA</div></div>
+    <div class="stat-card" style="margin-top:8px"><div class="stat-value" style="color:${erColor}">${erPct}%</div><div class="stat-label">ER Utilization</div><div style="margin-top:4px;font-size:11px;color:var(--text-muted)">${erAvail} of ${erTotal} beds free</div></div>
+    <div class="stat-card" style="margin-top:8px"><div class="stat-value" style="color:var(--accent-green)">${stats.resolved_incidents||0}</div><div class="stat-label">Resolved</div></div>
+    <div class="stat-card" style="margin-top:8px"><div class="stat-value" style="color:var(--accent-purple)">${stats.total_assignments||0}</div><div class="stat-label">Total Dispatches</div></div>`;
+}
+
+function renderHospitals(){
+    const g=document.getElementById('hospitals-grid'),s=document.getElementById('hospital-stats'); if(!g)return;
+    const tb=hospitals.reduce((a,h)=>a+h.er_beds_total,0),ab=hospitals.reduce((a,h)=>a+h.er_beds_available,0);
+    const ah=hospitals.length?Math.round(hospitals.reduce((a,h)=>a+h.handover_time_minutes,0)/hospitals.length):0;
+    s.innerHTML=`<div class="stat-card"><div class="stat-value" style="color:var(--accent-purple)">${hospitals.length}</div><div class="stat-label">Hospitals</div></div>
+    <div class="stat-card"><div class="stat-value" style="color:var(--accent-green)">${ab}</div><div class="stat-label">ER Avail</div></div>
+    <div class="stat-card"><div class="stat-value" style="color:var(--accent-cyan)">${tb}</div><div class="stat-label">Total ER</div></div>
+    <div class="stat-card"><div class="stat-value" style="color:${ah>45?'var(--accent-orange)':'var(--accent-green)'}">${ah}m</div><div class="stat-label">Avg Handover</div></div>`;
+    g.innerHTML=hospitals.map(h=>{const o=h.er_occupancy_pct,c=o>85?'var(--accent-red)':o>65?'var(--accent-orange)':'var(--accent-green)';
+    const caps=Array.isArray(h.capabilities)?h.capabilities.join(', '):h.capabilities;
+    return`<div class="card" style="display:flex;justify-content:space-between;align-items:center"><div style="flex:1"><div class="hospital-name">${h.name}</div>
+    <div class="hospital-meta">Level ${h.trauma_level} · ER: ${h.er_beds_available}/${h.er_beds_total} · ICU: ${h.icu_beds_available}/${h.icu_beds_total}</div>
+    <div class="hospital-meta">Handover: ${h.handover_time_minutes}min · ${caps}</div>
+    <div class="capacity-bar"><div class="capacity-fill" style="width:${o}%;background:${c}"></div></div></div>
+    <span class="badge" style="background:${c}20;color:${c}">${o}%</span></div>`;}).join('');
+}
+
+function renderVehiclesTab(){
+    const g=document.getElementById('vehicles-grid'),s=document.getElementById('vehicle-stats'); if(!g)return;
+    const a=vehicles.filter(v=>v.status==='available').length,d=vehicles.filter(v=>v.status==='dispatched').length,o=vehicles.filter(v=>v.status==='on_scene').length;
+    s.innerHTML=`<div class="stat-card"><div class="stat-value" style="color:var(--accent-blue)">${vehicles.length}</div><div class="stat-label">Total</div></div>
+    <div class="stat-card"><div class="stat-value" style="color:var(--accent-green)">${a}</div><div class="stat-label">Available</div></div>
+    <div class="stat-card"><div class="stat-value" style="color:var(--accent-blue)">${d}</div><div class="stat-label">Dispatched</div></div>
+    <div class="stat-card"><div class="stat-value" style="color:var(--accent-orange)">${o}</div><div class="stat-label">On Scene</div></div>`;
+    g.innerHTML=vehicles.map(v=>`<div class="card"><div class="card-header"><span class="card-title">${v.call_sign}</span><span class="badge badge-${v.status}">${v.status.replace('_',' ')}</span></div>
+    <div class="card-body"><div>${v.vehicle_type} · Crew: ${v.crew_size}</div><div style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);margin-top:4px">📍 ${v.latitude.toFixed(4)}, ${v.longitude.toFixed(4)}</div></div></div>`).join('');
+}
+
+function renderActivityFeed(){
+    const el=document.getElementById('activity-feed'); if(!el)return;
+    el.innerHTML=activityLog.slice(-20).reverse().map(e=>`<div class="log-entry"><span class="log-time">${e.time}</span><span class="${e.level}">${e.message}</span></div>`).join('');
+}
+
+function addLog(msg,lvl='log-event'){
+    activityLog.push({time:new Date().toLocaleTimeString('en-US',{hour12:false}),message:msg,level:lvl});
+    renderActivityFeed();
+    const fl=document.getElementById('full-log');
+    if(fl) fl.innerHTML=activityLog.slice().reverse().map(e=>`<div class="log-entry"><span class="log-time">${e.time}</span><span class="${e.level}">${e.message}</span></div>`).join('');
+}
+
+// ═══════════════════ ALERT SOUND ═══════════════════
+function playAlertSound() {
+    try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        // Two-tone siren: 800Hz then 600Hz
+        [800, 600].forEach((freq, i) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.connect(gain); gain.connect(ctx.destination);
+            osc.frequency.value = freq;
+            gain.gain.value = 0.15;
+            osc.start(ctx.currentTime + i * 0.2);
+            osc.stop(ctx.currentTime + i * 0.2 + 0.15);
+        });
+    } catch(e) {}
+}
+
+// ═══════════════════ GEOCODING (Nominatim/OpenStreetMap) ═══════════════════
+async function geocodeAddress() {
+    const addr = document.getElementById('f-address').value.trim();
+    if (!addr) return;
+    const status = document.getElementById('geocode-status');
+    status.textContent = 'Searching...'; status.style.color = 'var(--accent-cyan)';
+    try {
+        const q = encodeURIComponent(addr + (addr.toLowerCase().includes('toronto') ? '' : ', Toronto, Ontario'));
+        const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${q}&limit=1&countrycodes=ca`);
+        const results = await r.json();
+        if (results.length > 0) {
+            const loc = results[0];
+            document.getElementById('f-lat').value = parseFloat(loc.lat).toFixed(4);
+            document.getElementById('f-lng').value = parseFloat(loc.lon).toFixed(4);
+            status.textContent = `Found: ${loc.display_name.split(',').slice(0,3).join(',')}`;
+            status.style.color = 'var(--accent-green)';
+            if (map) map.setView([parseFloat(loc.lat), parseFloat(loc.lon)], 15);
+        } else {
+            status.textContent = 'Address not found — try a more specific address';
+            status.style.color = 'var(--accent-orange)';
+        }
+    } catch(e) {
+        status.textContent = 'Geocoding failed — enter coordinates manually';
+        status.style.color = 'var(--accent-red)';
+    }
+}
+
+// Reverse geocode on map click to show address
+async function reverseGeocode(lat, lng) {
+    try {
+        const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`);
+        const d = await r.json();
+        if (d.display_name) {
+            document.getElementById('f-address').value = d.display_name.split(',').slice(0,3).join(',').trim();
+            document.getElementById('geocode-status').textContent = d.display_name.split(',').slice(0,4).join(',');
+            document.getElementById('geocode-status').style.color = 'var(--accent-green)';
+        }
+    } catch(e) {}
+}
+
+// ═══════════════════ ACTIONS ═══════════════════
+function openNewIncidentModal(){
+    document.getElementById('f-caller').value = '';
+    document.getElementById('f-phone').value = '';
+    document.getElementById('f-address').value = '';
+    document.getElementById('f-desc').value = '';
+    document.getElementById('geocode-status').textContent = 'Type an address and press Search, or click on the map';
+    document.getElementById('geocode-status').style.color = 'var(--text-muted)';
+    document.getElementById('f-lat').value = '43.6550';
+    document.getElementById('f-lng').value = '-79.3850';
+    document.getElementById('incidentModal').classList.add('active');
+}
+function closeModal(id){document.getElementById(id).classList.remove('active');}
+
+async function createIncident(){
+    const b={caller_name:document.getElementById('f-caller').value||'Unknown',phone:document.getElementById('f-phone').value||'911',
+        latitude:parseFloat(document.getElementById('f-lat').value),longitude:parseFloat(document.getElementById('f-lng').value),
+        severity:document.getElementById('f-severity').value,incident_type:document.getElementById('f-type').value,
+        description:document.getElementById('f-desc').value||'Emergency call'};
+    try{
+        const r=await fetch(INCIDENTS_API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}),d=await r.json();
+        addLog(`${d.id} created — ${b.severity} ${b.incident_type}`,'log-warning'); closeModal('incidentModal');
+        if(map) map.setView([b.latitude,b.longitude],14);
+        try{const dr=await fetch(DISPATCH_API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({incident_id:d.id})});
+            if(dr.ok){const dd=await dr.json();addLog(`${dd.vehicle_call_sign} → ${d.id} ETA ${dd.eta_minutes}min`,'log-event');}
+        }catch(e){addLog(`Auto-dispatch failed`,'log-error');}
+        fetchData();
+    }catch(e){addLog('Failed to create incident','log-error');}
+}
+
+function openDispatchModal(iid){
+    selectedIncidentId=iid; const inc=incidents.find(i=>i.id===iid);
+    document.getElementById('dispatch-info').textContent=`Dispatching for ${iid} — ${inc?.severity} ${inc?.incident_type}`;
+    const sel=document.getElementById('f-vehicle'); sel.innerHTML='<option value="">Auto-select nearest</option>';
+    vehicles.filter(v=>v.status==='available').forEach(v=>{sel.innerHTML+=`<option value="${v.id}">${v.call_sign} (${v.vehicle_type})</option>`;});
+    document.getElementById('dispatchModal').classList.add('active');
+}
+
+async function dispatchVehicle(){
+    const vid=document.getElementById('f-vehicle').value, b={incident_id:selectedIncidentId}; if(vid)b.vehicle_id=vid;
+    try{const r=await fetch(DISPATCH_API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}),d=await r.json();
+        if(r.ok)addLog(`Dispatched ${d.vehicle_call_sign} → ${selectedIncidentId} ETA ${d.eta_minutes}min`,'log-event');
+        else addLog(`Dispatch failed: ${d.detail}`,'log-error');
+        closeModal('dispatchModal'); fetchData();
+    }catch(e){addLog('Dispatch failed','log-error');}
+}
+
+function selectIncident(id){ selectedIncidentId=id; const i=incidents.find(x=>x.id===id); if(i&&map)map.setView([i.latitude,i.longitude],15); }
+function gcs(id){ const v=vehicles.find(x=>x.id===id); return v?v.call_sign:id; }
+
+// ═══════════════════ DISPATCHER WEBSOCKET ═══════════════════
+let dispatcherWs = null;
+function connectDispatcherWs() {
+    const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const url = `${wsProto}//${window.location.host}/ws/dispatcher/dashboard-${Date.now()}`;
+    dispatcherWs = new WebSocket(url);
+    dispatcherWs.onopen = () => { addLog('Real-time channel connected', 'log-event'); };
+    dispatcherWs.onmessage = (e) => {
+        try {
+            const data = JSON.parse(e.data);
+            const t = data.type;
+            if (t === 'dispatch_event') {
+                const d = data.data || {};
+                addLog(`🚑 ${d.vehicle_call_sign||'?'} dispatched → ${d.incident_id||'?'} | Hospital: ${d.hospital_name||'?'} | ${(d.severity||'').toUpperCase()}`, 'log-event');
+                if (d.severity === 'critical') playAlertSound();
+                fetchData();
+            } else if (t === 'status_update') {
+                const d = data.data || {};
+                const labels = {on_scene:'🏥 On scene',transporting:'🚑 Transporting',at_hospital:'🏨 At hospital',completed:'✅ Resolved'};
+                const lbl = labels[d.status] || d.status;
+                addLog(`${d.vehicle_call_sign||''}: ${lbl}${d.hospital_name?' → '+d.hospital_name:''}`, d.status==='completed'?'log-event':'log-warning');
+                fetchData();
+            } else if (t === 'emergency_event') {
+                if (data.event === 'incident_created') {
+                    addLog('🚨 New incident reported', 'log-warning');
+                    const inc = data.data?.incident;
+                    if (inc?.severity === 'critical') playAlertSound();
+                    fetchData();
+                }
+            } else if (t === 'unit_status') {
+                addLog(`📱 ${data.unit_id}: ${data.status}`, 'log-event');
+                fetchData();
+            } else if (t === 'hospital_event') {
+                const d = data.data || {};
+                if (data.event === 'pre_arrival_notification')
+                    addLog(`📋 Pre-arrival → ${d.hospital_name||'hospital'}: ${d.vehicle_call_sign||'?'} ETA ${d.eta_minutes||'?'}min`, 'log-event');
+                else if (data.event === 'vehicle_arrived')
+                    addLog(`🏨 ${d.vehicle_call_sign||'?'} arrived at ${d.hospital_name||'hospital'}`, 'log-event');
+            } else if (t === 'reroute_event') {
+                addLog('⚠️ Traffic event — dynamic reroute triggered', 'log-warning');
+            } else if (t === 'severity_escalation') {
+                addLog('🔴 Severity escalation broadcast', 'log-error');
+                playAlertSound();
+                fetchData();
+            }
+        } catch(err) { console.warn('WS parse error', err); }
+    };
+    dispatcherWs.onclose = () => {
+        addLog('Real-time channel disconnected — reconnecting...', 'log-warning');
+        setTimeout(connectDispatcherWs, 3000);
+    };
+    dispatcherWs.onerror = () => {};
+}
+
+// ═══════════════════ INIT ═══════════════════
+window.addEventListener('load', function() {
+    initMap();
+    initLayers();
+    fetchData();
+    setInterval(fetchData, 4000);
+    connectDispatcherWs();
+    addLog('System initialized — OpenStreetMap connected', 'log-event');
+    setTimeout(() => { if(map) map.invalidateSize(); }, 1000);
+});
+window.addEventListener('resize', () => { if(map) map.invalidateSize(); });
+</script>
+</body>
+</html>

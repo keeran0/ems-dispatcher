@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EMS Mobile Interface</title>
+    <style>
+        *{margin:0;padding:0;box-sizing:border-box}
+        body{font-family:'Segoe UI',sans-serif;background:#0f172a;color:#e2e8f0;min-height:100vh;padding:16px;max-width:480px;margin:0 auto}
+        .header{text-align:center;padding:20px 0;border-bottom:1px solid #334155;margin-bottom:16px}
+        .header h1{font-size:20px} .header h1 span{color:#3b82f6}
+        .ws-dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:6px}
+        .ws-dot.on{background:#22c55e} .ws-dot.off{background:#ef4444}
+        .card{background:#1e293b;border:1px solid #334155;border-radius:8px;padding:16px;margin-bottom:12px}
+        .card-title{font-size:12px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px}
+        .status-bar{text-align:center;padding:20px}
+        .status-val{font-size:28px;font-weight:700;margin-top:4px}
+        .status-val.available{color:#22c55e} .status-val.dispatched{color:#3b82f6} .status-val.on_scene{color:#f97316} .status-val.transporting{color:#06b6d4} .status-val.at_hospital{color:#a855f7}
+        select{width:100%;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:10px 12px;font-size:14px;margin-bottom:12px}
+        .btn{width:100%;padding:14px;border:none;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer;margin-bottom:8px;color:white}
+        .btn-blue{background:#3b82f6} .btn-orange{background:#f97316} .btn-red{background:#ef4444} .btn-green{background:#22c55e} .btn-cyan{background:#06b6d4}
+        .btn:disabled{opacity:0.4;cursor:not-allowed}
+        .assign-box{font-size:13px;color:#94a3b8;line-height:1.6}
+        .assign-box b{color:#e2e8f0}
+        .log{font-size:11px;font-family:monospace;color:#64748b;max-height:250px;overflow-y:auto}
+        .log-entry{padding:4px 0;border-bottom:1px solid #1e293b}
+        .log-entry .t{color:#475569;margin-right:6px}
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>🚑 <span>EMS</span> Mobile Unit</h1>
+        <div style="margin-top:8px;font-size:12px"><span class="ws-dot off" id="wsDot"></span><span id="wsLabel">Connecting...</span></div>
+    </div>
+
+    <div class="card">
+        <div class="card-title">Select Your Unit</div>
+        <select id="unitSelect" onchange="switchUnit()">
+            <option value="">Loading vehicles...</option>
+        </select>
+    </div>
+
+    <div class="card status-bar">
+        <div class="card-title">Current Status</div>
+        <div class="status-val available" id="statusVal">AVAILABLE</div>
+    </div>
+
+    <div class="card">
+        <div class="card-title">Actions</div>
+        <button class="btn btn-blue" onclick="sendStatus('dispatched')">📡 Acknowledge Dispatch</button>
+        <button class="btn btn-orange" onclick="sendStatus('on_scene')">🏥 Arrived On Scene</button>
+        <button class="btn btn-cyan" onclick="sendStatus('transporting')">🚑 Transporting Patient</button>
+        <button class="btn btn-green" onclick="sendStatus('available')">✅ Available</button>
+    </div>
+
+    <div class="card">
+        <div class="card-title">Current Assignment</div>
+        <div class="assign-box" id="assignInfo">No active assignment</div>
+    </div>
+
+    <div class="card">
+        <div class="card-title">Activity Log</div>
+        <div class="log" id="log"></div>
+    </div>
+
+<script>
+const BASE = window.location.origin;
+const WS_PROTO = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+let ws = null, currentUnit = '', currentVehicleId = '';
+
+// Load vehicles from API
+async function loadVehicles() {
+    try {
+        const r = await fetch(`${BASE}/api/dispatch/vehicles`);
+        const d = await r.json();
+        const sel = document.getElementById('unitSelect');
+        sel.innerHTML = '<option value="">— Select your unit —</option>';
+        (d.vehicles || []).forEach(v => {
+            sel.innerHTML += `<option value="${v.id}" data-cs="${v.call_sign}">${v.call_sign} (${v.vehicle_type}) — ${v.status}</option>`;
+        });
+        // Auto-select from URL param
+        const urlUnit = new URLSearchParams(window.location.search).get('unit');
+        if (urlUnit) {
+            const opt = [...sel.options].find(o => o.dataset.cs === urlUnit || o.value === urlUnit);
+            if (opt) { sel.value = opt.value; switchUnit(); }
+        }
+    } catch(e) { addLog('Failed to load vehicles'); }
+}
+
+function switchUnit() {
+    const sel = document.getElementById('unitSelect');
+    const opt = sel.options[sel.selectedIndex];
+    if (!opt || !opt.value) return;
+    currentVehicleId = opt.value;
+    currentUnit = opt.dataset.cs || opt.value;
+    addLog(`Switched to unit: ${currentUnit}`);
+    if (ws) ws.close();
+    connectWs();
+    fetchMyStatus();
+}
+
+function connectWs() {
+    if (!currentUnit) return;
+    ws = new WebSocket(`${WS_PROTO}//${window.location.host}/ws/unit/${currentUnit}`);
+    ws.onopen = () => {
+        document.getElementById('wsDot').className = 'ws-dot on';
+        document.getElementById('wsLabel').textContent = `Connected as ${currentUnit}`;
+        addLog('WebSocket connected');
+    };
+    ws.onmessage = (e) => {
+        try {
+            const data = JSON.parse(e.data);
+            if (data.type === 'dispatch_order') {
+                const a = data.assignment || {};
+                setStatus('dispatched');
+                document.getElementById('assignInfo').innerHTML =
+                    `<b>Incident:</b> ${a.incident_id || '?'}<br><b>Hospital:</b> ${a.hospital_name || 'TBD'}<br><b>ETA:</b> ${a.eta_minutes || '?'} min`;
+                addLog(`🚨 DISPATCHED → ${a.incident_id} | Hospital: ${a.hospital_name || '?'} | ETA: ${a.eta_minutes}min`);
+            } else if (data.type === 'dispatcher_message') {
+                addLog(`📡 Dispatch msg: ${data.message}`);
+            } else if (data.type === 'reroute') {
+                addLog(`⚠️ REROUTE: ${data.data?.new_route?.reason || 'traffic change'}`);
+            } else if (data.type === 'status_update') {
+                addLog(`Status update: ${data.data?.status || '?'} — ${data.data?.vehicle_call_sign || ''}`);
+            }
+        } catch(err) {}
+    };
+    ws.onclose = () => {
+        document.getElementById('wsDot').className = 'ws-dot off';
+        document.getElementById('wsLabel').textContent = 'Disconnected';
+        if (currentUnit) setTimeout(connectWs, 3000);
+    };
+}
+
+async function fetchMyStatus() {
+    if (!currentVehicleId) return;
+    try {
+        const r = await fetch(`${BASE}/api/dispatch/vehicles/${currentVehicleId}`);
+        if (r.ok) {
+            const v = await r.json();
+            setStatus(v.status);
+        }
+    } catch(e) {}
+}
+
+function setStatus(status) {
+    const el = document.getElementById('statusVal');
+    el.textContent = status.toUpperCase().replace('_', ' ');
+    el.className = `status-val ${status}`;
+}
+
+async function sendStatus(status) {
+    // Send via WebSocket to notify dispatchers in real-time
+    if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({type: 'status_update', status, location: {lat: 43.65, lng: -79.38}}));
+    }
+    // Also update via REST API so PostgreSQL is updated
+    if (currentVehicleId) {
+        try {
+            await fetch(`${BASE}/api/dispatch/vehicles/${currentVehicleId}`, {
+                method: 'PUT', headers: {'Content-Type':'application/json'},
+                body: JSON.stringify({status})
+            });
+        } catch(e) {}
+    }
+    setStatus(status);
+    addLog(`Status → ${status}`);
+    if (status === 'available') {
+        document.getElementById('assignInfo').innerHTML = 'No active assignment';
+    }
+}
+
+function addLog(msg) {
+    const el = document.getElementById('log');
+    const t = new Date().toLocaleTimeString('en-US',{hour12:false});
+    el.innerHTML = `<div class="log-entry"><span class="t">${t}</span>${msg}</div>` + el.innerHTML;
+}
+
+loadVehicles();
+setInterval(fetchMyStatus, 5000);
+</script>
+</body>
+</html>

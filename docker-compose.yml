@@ -1,0 +1,156 @@
+version: "3.8"
+
+services:
+  # ==================== Data Layer ====================
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: ems-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: ems_user
+      POSTGRES_PASSWORD: ems_pass
+      POSTGRES_DB: ems_db
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ems_user -d ems_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - ems-network
+
+  dynamodb-local:
+    image: amazon/dynamodb-local:latest
+    container_name: ems-dynamodb
+    ports:
+      - "8000:8000"
+    command: "-jar DynamoDBLocal.jar -sharedDb -inMemory"
+    networks:
+      - ems-network
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: ems-rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ems-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: ems-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - ems-network
+
+  # ==================== Microservices ====================
+
+  dispatch-engine:
+    build: ./dispatch-engine
+    container_name: ems-dispatch-engine
+    ports:
+      - "8001:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      dynamodb-local:
+        condition: service_started
+    environment:
+      - DATABASE_URL=postgresql://ems_user:ems_pass@postgres:5432/ems_db
+      - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672/
+      - REDIS_HOST=redis
+      - DYNAMO_ENDPOINT=http://dynamodb-local:8000
+    networks:
+      - ems-network
+    restart: unless-stopped
+
+  routing-service:
+    build: ./routing-service
+    container_name: ems-routing-service
+    ports:
+      - "8002:8002"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672/
+    networks:
+      - ems-network
+    restart: unless-stopped
+
+  hospital-service:
+    build: ./hospital-service
+    container_name: ems-hospital-service
+    ports:
+      - "8003:8003"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - DATABASE_URL=postgresql://ems_user:ems_pass@postgres:5432/ems_db
+    networks:
+      - ems-network
+    restart: unless-stopped
+
+  communication-platform:
+    build: ./communication-platform
+    container_name: ems-communication-platform
+    ports:
+      - "8004:8004"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672/
+    networks:
+      - ems-network
+    restart: unless-stopped
+
+  # ==================== API Gateway / Frontend ====================
+
+  nginx:
+    image: nginx:alpine
+    container_name: ems-nginx
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./frontend:/usr/share/nginx/html:ro
+    depends_on:
+      - dispatch-engine
+      - routing-service
+      - hospital-service
+      - communication-platform
+    networks:
+      - ems-network
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+
+networks:
+  ems-network:
+    driver: bridge
